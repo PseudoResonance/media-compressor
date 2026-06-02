@@ -1,0 +1,32 @@
+{
+	"name": "media-transcoder",
+	"version": "1.0.0",
+	"description": "FFmpeg wrapper to transcode media to under a specific size",
+	"author": "PseudoResonance",
+	"private": true,
+	"main": "./src/index.ts",
+	"scripts": {
+		"dev": "bun run ./src/index.ts -v"
+	},
+	"dependencies": {
+		"@inquirer/prompts": "^8.3.2",
+		"mime-types": "^3.0.2",
+		"sharp": "^0.34.5",
+		"uuid": "^13.0.0",
+		"yargs": "^18.0.0"
+	},
+	"devDependencies": {
+		"@eslint/eslintrc": "^3.3.5",
+		"@eslint/js": "^10.0.1",
+		"@types/jsdom": "^28.0.0",
+		"@types/mime-types": "^3.0.1",
+		"@types/node": "^25.9.1",
+		"@types/uuid": "^11.0.0",
+		"@types/yargs": "^17.0.35",
+		"@typescript-eslint/parser": "^8.57.0",
+		"eslint": "^10.0.3",
+		"prettier": "^3.8.1",
+		"typescript": "^5.9.3",
+		"typescript-eslint": "^8.57.0"
+	}
+}
