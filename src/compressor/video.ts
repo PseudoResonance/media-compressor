@@ -84,6 +84,8 @@ export default async function compressVideo(
 		}`,
 	);
 	jobLoggerInfo(job, i18n.format("CALCULATING"));
+	let requireMultipass =
+		videoEncoderSettings[job.options.basic.videoEncoder].multipass;
 	const audioStreamIndex = job.options.track.audioTrack
 		? job.options.track.audioTrack
 		: job.defaultAudioTrack;
@@ -192,6 +194,7 @@ export default async function compressVideo(
 	}
 	const autoCropSettings = [-1, -1, -1, -1];
 	if (job.options.basic.autoCrop) {
+		requireMultipass = true;
 		videoFiltersPass1.push("cropdetect=round=2");
 		videoFiltersPass2.push("CROPDETECTPLACEHOLDER");
 	}
@@ -236,7 +239,13 @@ export default async function compressVideo(
 		videoFiltersPass1.push(`fps=fps=${maxFrameRate}`);
 		videoFiltersPass2.push(`fps=fps=${maxFrameRate}`);
 	}
-	const videoBitrate = Math.floor((videoSize * 8) / duration);
+	const videoBitrate = videoEncoderSettings[
+		job.options.basic.videoEncoder
+	].videoBitrateFunction(Math.floor((videoSize * 8) / duration));
+	const bitrateArguments: string[] =
+		videoEncoderSettings[
+			job.options.basic.videoEncoder
+		].videoBitrateFlagsFunction(videoBitrate);
 	let maxVideoHeight =
 		videoEncoderSettings[job.options.basic.videoEncoder].encoderPresets[
 			job.options.basic.videoEncoderPreset
@@ -271,161 +280,175 @@ export default async function compressVideo(
 				: originalHeight
 		} pixels`,
 	);
-	jobLoggerInfo(job, i18n.format("COMPRESSING_VIDEO_PASS_PERCENT", "1", "0"));
-	let ffmpegArgs: string[] = [
-		"-y",
-		...(startSeconds > 0 ? ["-ss", startSeconds.toString()] : []),
-		"-canvas_size",
-		`${originalWidth}x${originalHeight}`,
-		"-i",
-		job.file.path.replaceAll("\\", "/"),
-		...(endSeconds > 0 ? ["-to", endSeconds.toString()] : []),
-		"-b:v",
-		videoBitrate.toString(),
-		"-maxrate",
-		videoBitrate.toString(),
-		"-bufsize",
-		(videoBitrate / 2).toString(),
-		...joinFilters(
-			videoFiltersPass1,
-			videoFiltersComplex,
-			videoStreamIndex,
-			"v",
-		),
-		"-an",
-		"-sn",
-		"-map_chapters",
-		"-1",
-		...(videoFiltersComplex
-			? ["-map", "[out]"]
-			: ["-map", `0:${videoStreamIndex}`]),
-		"-pix_fmt",
-		"yuv420p",
-		"-vsync",
-		"vfr",
-		"-c:v",
-		job.options.basic.videoEncoder,
-		...videoEncoderSettings[job.options.basic.videoEncoder].encoderFlags,
-		"-pass",
-		"1",
-		"-passlogfile",
-		job.workingPaths.tmpVideoTwoPassPath,
-		"-f",
-		"null",
-		process.platform === "win32" ? "NUL" : "/dev/null",
-	];
-	job.logs.push(
-		`[${job.file.parsed.base}] Running FFmpeg with ${ffmpegArgs.join(" ")}`,
-	);
-	await exec.runWithArgs("ffmpeg", ffmpegArgs, [
-		{
-			filter: (str) => {
-				return str.includes("time=");
-			},
-			process: (str) => {
-				try {
-					const timeStr = regexPatternTime.exec(str);
-					if (timeStr && timeStr.length > 1) {
-						const timeStrParts = (timeStr[1] as string).split(":");
-						const elapsedTime =
-							parseFloat(timeStrParts[0] as string) * 360 +
-							parseFloat(timeStrParts[1] as string) * 60 +
-							parseFloat(timeStrParts[2] as string);
-						const percent = Math.round(
-							(elapsedTime / duration) * 100,
-						);
-						jobLoggerInfo(
-							job,
-							i18n.format(
-								"COMPRESSING_VIDEO_PASS_PERCENT",
-								"1",
-								percent ? percent : 0,
-							),
-						);
+	if (requireMultipass) {
+		jobLoggerInfo(
+			job,
+			i18n.format("COMPRESSING_VIDEO_PASS_PERCENT", "1", "0"),
+		);
+		const ffmpegArgs: string[] = [
+			"-y",
+			...(startSeconds > 0 ? ["-ss", startSeconds.toString()] : []),
+			"-canvas_size",
+			`${originalWidth}x${originalHeight}`,
+			"-i",
+			job.file.path.replaceAll("\\", "/"),
+			...(endSeconds > 0 ? ["-to", endSeconds.toString()] : []),
+			...bitrateArguments,
+			...joinFilters(
+				videoFiltersPass1,
+				videoFiltersComplex,
+				videoStreamIndex,
+				"v",
+			),
+			"-an",
+			"-sn",
+			"-map_chapters",
+			"-1",
+			...(videoFiltersComplex
+				? ["-map", "[out]"]
+				: ["-map", `0:${videoStreamIndex}`]),
+			"-pix_fmt",
+			"yuv420p",
+			"-vsync",
+			"vfr",
+			"-c:v",
+			job.options.basic.videoEncoder,
+			...videoEncoderSettings[job.options.basic.videoEncoder]
+				.encoderFlags,
+			...(videoEncoderSettings[job.options.basic.videoEncoder].multipass
+				? [
+						"-pass",
+						"1",
+						"-passlogfile",
+						job.workingPaths.tmpVideoTwoPassPath,
+					]
+				: []),
+			"-f",
+			"null",
+			process.platform === "win32" ? "NUL" : "/dev/null",
+		];
+		job.logs.push(
+			`[${job.file.parsed.base}] Running FFmpeg with ${ffmpegArgs.join(" ")}`,
+		);
+		await exec.runWithArgs("ffmpeg", ffmpegArgs, [
+			{
+				filter: (str) => {
+					return str.includes("time=");
+				},
+				process: (str) => {
+					try {
+						const timeStr = regexPatternTime.exec(str);
+						if (timeStr && timeStr.length > 1) {
+							const timeStrParts = (timeStr[1] as string).split(
+								":",
+							);
+							const elapsedTime =
+								parseFloat(timeStrParts[0] as string) * 360 +
+								parseFloat(timeStrParts[1] as string) * 60 +
+								parseFloat(timeStrParts[2] as string);
+							const percent = Math.round(
+								(elapsedTime / duration) * 100,
+							);
+							jobLoggerInfo(
+								job,
+								i18n.format(
+									"COMPRESSING_VIDEO_PASS_PERCENT",
+									"1",
+									percent ? percent : 0,
+								),
+							);
+						}
+					} catch (e) {
+						jobLoggerError(job, e);
 					}
-				} catch (e) {
-					jobLoggerError(job, e);
-				}
+				},
 			},
-		},
-		...(job.options.basic.autoCrop
-			? [
-					{
-						filter: (str: string) => {
-							return str.includes("crop=");
-						},
-						process: (str: string) => {
-							try {
-								const cropStr = regexPatternCrop.exec(str);
-								if (cropStr && cropStr.length > 1) {
-									const cropStrParts = (
-										cropStr[1] as string
-									).split(":");
-									if (cropStrParts.length == 4) {
-										const tempCropSettings =
-											cropStrParts.map((val) =>
-												parseInt(val),
-											);
-										if (
-											tempCropSettings.every(
-												(val) => !isNaN(val),
-											)
-										) {
+			...(job.options.basic.autoCrop
+				? [
+						{
+							filter: (str: string) => {
+								return str.includes("crop=");
+							},
+							process: (str: string) => {
+								try {
+									const cropStr = regexPatternCrop.exec(str);
+									if (cropStr && cropStr.length > 1) {
+										const cropStrParts = (
+											cropStr[1] as string
+										).split(":");
+										if (cropStrParts.length == 4) {
+											const tempCropSettings =
+												cropStrParts.map((val) =>
+													parseInt(val),
+												);
 											if (
-												(tempCropSettings[0] as number) >
-												(autoCropSettings[0] as number)
+												tempCropSettings.every(
+													(val) => !isNaN(val),
+												)
 											) {
-												autoCropSettings[0] =
-													tempCropSettings[0] as number;
-											}
-											if (
-												(tempCropSettings[1] as number) >
-												(autoCropSettings[1] as number)
-											) {
-												autoCropSettings[1] =
-													tempCropSettings[1] as number;
-											}
-											if (
-												(tempCropSettings[2] as number) <
-													(autoCropSettings[2] as number) ||
-												autoCropSettings[2] == -1
-											) {
-												autoCropSettings[2] =
-													tempCropSettings[2] as number;
-											}
-											if (
-												(tempCropSettings[3] as number) <
-													(autoCropSettings[3] as number) ||
-												autoCropSettings[3] == -1
-											) {
-												autoCropSettings[3] =
-													tempCropSettings[3] as number;
+												if (
+													(tempCropSettings[0] as number) >
+													(autoCropSettings[0] as number)
+												) {
+													autoCropSettings[0] =
+														tempCropSettings[0] as number;
+												}
+												if (
+													(tempCropSettings[1] as number) >
+													(autoCropSettings[1] as number)
+												) {
+													autoCropSettings[1] =
+														tempCropSettings[1] as number;
+												}
+												if (
+													(tempCropSettings[2] as number) <
+														(autoCropSettings[2] as number) ||
+													autoCropSettings[2] == -1
+												) {
+													autoCropSettings[2] =
+														tempCropSettings[2] as number;
+												}
+												if (
+													(tempCropSettings[3] as number) <
+														(autoCropSettings[3] as number) ||
+													autoCropSettings[3] == -1
+												) {
+													autoCropSettings[3] =
+														tempCropSettings[3] as number;
+												}
 											}
 										}
 									}
+								} catch (e) {
+									jobLoggerError(job, e);
 								}
-							} catch (e) {
-								jobLoggerError(job, e);
-							}
+							},
 						},
-					},
-				]
-			: []),
-	]);
-	if (
-		job.options.basic.autoCrop &&
-		autoCropSettings.length == 4 &&
-		autoCropSettings.every((val) => typeof val !== "undefined")
-	) {
-		const autoCropSettingsStr = autoCropSettings.join(":");
-		jobLoggerInfo(job, `Video crop settings: ${autoCropSettingsStr}`);
-		for (let i = 0; i < videoFiltersPass2.length; i++) {
-			if (videoFiltersPass2[i] === "CROPDETECTPLACEHOLDER")
-				videoFiltersPass2[i] = `crop=${autoCropSettingsStr}`;
+					]
+				: []),
+		]);
+		if (
+			job.options.basic.autoCrop &&
+			autoCropSettings.length == 4 &&
+			autoCropSettings.every((val) => typeof val !== "undefined")
+		) {
+			const autoCropSettingsStr = autoCropSettings.join(":");
+			jobLoggerInfo(job, `Video crop settings: ${autoCropSettingsStr}`);
+			for (let i = 0; i < videoFiltersPass2.length; i++) {
+				if (videoFiltersPass2[i] === "CROPDETECTPLACEHOLDER")
+					videoFiltersPass2[i] = `crop=${autoCropSettingsStr}`;
+			}
 		}
 	}
-	jobLoggerInfo(job, i18n.format("COMPRESSING_VIDEO_PASS_PERCENT", "2", "0"));
-	ffmpegArgs = [
+	jobLoggerInfo(
+		job,
+		i18n.format(
+			"COMPRESSING_VIDEO_PASS_PERCENT",
+			requireMultipass ? "2" : "1",
+			"0",
+		),
+	);
+	const ffmpegArgs = [
 		"-y",
 		...(startSeconds > 0 ? ["-ss", startSeconds.toString()] : []),
 		"-canvas_size",
@@ -433,12 +456,7 @@ export default async function compressVideo(
 		"-i",
 		job.file.path.replaceAll("\\", "/"),
 		...(endSeconds > 0 ? ["-to", endSeconds.toString()] : []),
-		"-b:v",
-		videoBitrate.toString(),
-		"-maxrate",
-		videoBitrate.toString(),
-		"-bufsize",
-		(videoBitrate / 2).toString(),
+		...bitrateArguments,
 		...joinFilters(
 			videoFiltersPass2,
 			videoFiltersComplex,
@@ -459,10 +477,14 @@ export default async function compressVideo(
 		"-c:v",
 		job.options.basic.videoEncoder,
 		...videoEncoderSettings[job.options.basic.videoEncoder].encoderFlags,
-		"-pass",
-		"2",
-		"-passlogfile",
-		job.workingPaths.tmpVideoTwoPassPath.replaceAll("\\", "/"),
+		...(videoEncoderSettings[job.options.basic.videoEncoder].multipass
+			? [
+					"-pass",
+					"2",
+					"-passlogfile",
+					job.workingPaths.tmpVideoTwoPassPath.replaceAll("\\", "/"),
+				]
+			: []),
 		"-f",
 		videoContainerSettings[videoContainer].containerFormat,
 		job.workingPaths.tmpVideoPath.replaceAll("\\", "/"),
@@ -491,7 +513,7 @@ export default async function compressVideo(
 							job,
 							i18n.format(
 								"COMPRESSING_VIDEO_PASS_PERCENT",
-								"2",
+								requireMultipass ? "2" : "1",
 								percent ? percent : 0,
 							),
 						);
@@ -559,7 +581,7 @@ export default async function compressVideo(
 						const sizeDiff =
 							originalFinalFileSize -
 							job.options.basic.sizeCap +
-							Math.pow(10, compressionPass - 2) * 5000;
+							Math.pow(10, compressionPass - 2) * 8000;
 						job.sizeCapAudio = audioSize - sizeDiff;
 						jobLoggerInfo(
 							job,
@@ -568,7 +590,6 @@ export default async function compressVideo(
 						try {
 							await compressAudio(i18n, exec, job, {
 								...globalOptions,
-								maxIterations: 1,
 							});
 						} catch (e) {
 							throw new Error(

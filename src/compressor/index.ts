@@ -140,13 +140,13 @@ async function handleProcessing(
 		fs.writeFileSync(
 			errorReportPath,
 			JSON.stringify(
-				[
-					job.logs.join("\n"),
-					...(job.probeDataRaw ? ["\n", job.probeDataRaw] : []),
-					...(job.probeDataFinalRaw
-						? ["\n", job.probeDataFinalRaw]
-						: []),
-				],
+				{
+					logs: job.logs,
+					...(job.probeData ? { probeData: job.probeData } : {}),
+					...(job.probeDataFinal
+						? { probeDataFinal: job.probeDataFinal }
+						: {}),
+				},
 				undefined,
 				2,
 			),

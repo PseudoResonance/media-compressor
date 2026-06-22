@@ -24,5 +24,6 @@
 		"noUncheckedSideEffectImports": true,
 		"erasableSyntaxOnly": false
 	},
-	"include": ["src"]
+	"include": ["src/**/*.ts"],
+	"exclude": ["node_modules"]
 }

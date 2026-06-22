@@ -1,4 +1,4 @@
-FROM oven/bun:alpine
+FROM node:alpine
 
 RUN apk add --update git sudo ca-certificates jq htop gnupg curl bash util-linux-misc gcompat libstdc++ procps openssh-server
 

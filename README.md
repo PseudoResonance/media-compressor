@@ -8,4 +8,6 @@ Optionally, if present, [MKVmerge](https://www.matroska.org/downloads/mkvtoolnix
 
 FFmpeg and optionally MKVmerge must be available to be used from your environment path.
 
-The app can be run with `bun run ./src/index.ts`
+## Development
+
+The app entrypoint is `./src/index.ts` and can be run with a command such as `pnpm run dev`

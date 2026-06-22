@@ -1,5 +1,5 @@
 type AudioEncoders = "aac" | "libmp3lame" | "libopus";
-type VideoEncoders = "libx264" | "libvpx-vp9";
+type VideoEncoders = "libx264" | "libvpx-vp9"; // | "libsvtav1";
 
 // Video container settings
 export const videoContainerSettings = {
@@ -23,9 +23,12 @@ export const videoEncoderSettings: Record<
 				videoHeightCapFunction: (bitrate: number) => number | undefined;
 			}
 		>;
+		videoBitrateFunction: (bitrate: number) => number;
+		videoBitrateFlagsFunction: (bitrate: number) => string[];
 		encoderFlags: string[];
 		defaultContainer: keyof typeof videoContainerSettings;
 		defaultAudioEncoder: AudioEncoders;
+		multipass: boolean;
 	}
 > = {
 	libx264: {
@@ -73,6 +76,20 @@ export const videoEncoderSettings: Record<
 		encoderFlags: [],
 		defaultContainer: "mp4",
 		defaultAudioEncoder: "aac",
+		videoBitrateFunction: (bitrate) => {
+			return bitrate;
+		},
+		videoBitrateFlagsFunction: (bitrate) => {
+			return [
+				"-b:v",
+				bitrate.toString(),
+				"-maxrate",
+				bitrate.toString(),
+				"-bufsize",
+				(bitrate / 2).toString(),
+			];
+		},
+		multipass: true,
 	},
 	"libvpx-vp9": {
 		encoderPresets: {
@@ -119,7 +136,79 @@ export const videoEncoderSettings: Record<
 		encoderFlags: ["-row-mt", "1"],
 		defaultContainer: "mkv",
 		defaultAudioEncoder: "libopus",
+		videoBitrateFunction: (bitrate) => {
+			return bitrate * 0.925;
+		},
+		videoBitrateFlagsFunction: (bitrate) => {
+			return [
+				"-b:v",
+				bitrate.toString(),
+				"-maxrate",
+				bitrate.toString(),
+				"-bufsize",
+				(bitrate / 2).toString(),
+			];
+		},
+		multipass: true,
 	},
+	// libsvtav1: {
+	// 	encoderPresets: {
+	// 		preserveVideo: {
+	// 			audioFilePercent: 0.03,
+	// 			videoHeightCapFunction: (bitrate: number) => {
+	// 				if (bitrate < 51200) return 144;
+	// 				else if (bitrate < 102400) return 240;
+	// 				else if (bitrate < 256000) return 360;
+	// 				else if (bitrate < 435200) return 480;
+	// 				else if (bitrate < 640000) return 720;
+	// 				else if (bitrate < 1280000) return 1080;
+	// 				else if (bitrate < 3072000) return 1440;
+	// 				else if (bitrate < 5120000) return 2160;
+	// 			},
+	// 		},
+	// 		balanced: {
+	// 			audioFilePercent: 0.05,
+	// 			videoHeightCapFunction: (bitrate: number) => {
+	// 				if (bitrate < 51200) return 144;
+	// 				else if (bitrate < 102400) return 240;
+	// 				else if (bitrate < 256000) return 360;
+	// 				else if (bitrate < 435200) return 480;
+	// 				else if (bitrate < 640000) return 720;
+	// 				else if (bitrate < 1280000) return 1080;
+	// 				else if (bitrate < 3072000) return 1440;
+	// 				else if (bitrate < 5120000) return 2160;
+	// 			},
+	// 		},
+	// 		preserveAudio: {
+	// 			audioFilePercent: 0.1,
+	// 			videoHeightCapFunction: (bitrate: number) => {
+	// 				if (bitrate < 51200) return 144;
+	// 				else if (bitrate < 102400) return 240;
+	// 				else if (bitrate < 256000) return 360;
+	// 				else if (bitrate < 435200) return 480;
+	// 				else if (bitrate < 640000) return 720;
+	// 				else if (bitrate < 1280000) return 1080;
+	// 				else if (bitrate < 3072000) return 1440;
+	// 				else if (bitrate < 5120000) return 2160;
+	// 			},
+	// 		},
+	// 	},
+	// 	encoderFlags: [],
+	// 	defaultContainer: "mkv",
+	// 	defaultAudioEncoder: "libopus",
+	// 	videoBitrateFunction: (bitrate) => {
+	// 		return bitrate;
+	// 	},
+	// 	videoBitrateFlagsFunction: (bitrate) => {
+	// 		return [
+	// 			"-svtav1-params",
+	// 			`crf=36:mbr=${bitrate * 1.1}`,
+	// 			"-bufsize",
+	// 			(bitrate / 2).toString(),
+	// 		];
+	// 	},
+	// 	multipass: false,
+	// },
 };
 
 export const videoEncoderPresets = {
