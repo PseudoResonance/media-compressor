@@ -540,107 +540,92 @@ export default async function compressVideo(
 			throw new Error(`Video is too large!`);
 		}
 	}
+	let finalFileSize = Infinity;
 	if (!stripAudio && audioStream) {
-		try {
-			audioSize = job.options.basic.sizeCap - videoSize;
-			job.sizeCapAudio = audioSize;
-			await compressAudio(i18n, exec, job, globalOptions);
-		} catch (e) {
-			throw new Error(`Error while compressing audio for video`, {
-				cause: e,
-			});
-		}
-	}
-	await packageVideo(i18n, exec, job, globalOptions, { stripAudio });
-	if (fs.existsSync(job.workingPaths.compressedPath)) {
-		const originalFinalFileStats = fs.statSync(
-			job.workingPaths.compressedPath,
-		);
-		const originalFinalFileSize = originalFinalFileStats
-			? originalFinalFileStats.size
-			: 0;
-		let finalFileSize = originalFinalFileSize;
-		jobLoggerInfo(job, `Final file size: ${finalFileSize} bytes`);
-		jobLoggerInfo(
-			job,
-			`Upload size cap: ${job.options.basic.sizeCap} bytes`,
-		);
-		jobLoggerInfo(
-			job,
-			`Upload cap efficiency: ${(finalFileSize / job.options.basic.sizeCap).toFixed(5)}`,
-		);
-		if (finalFileSize > job.options.basic.sizeCap) {
-			// Final file too large, recompress audio to shrink size
-			if (!stripAudio && audioStream) {
-				if (finalFileSize > job.options.basic.sizeCap) {
-					for (
-						let compressionPass = 2;
-						compressionPass <= 4;
-						compressionPass++
-					) {
-						const sizeDiff =
-							originalFinalFileSize -
-							job.options.basic.sizeCap +
-							Math.pow(10, compressionPass - 2) * 8000;
-						job.sizeCapAudio = audioSize - sizeDiff;
-						jobLoggerInfo(
-							job,
-							`Audio cap reduction: ${sizeDiff} bytes`,
-						);
-						try {
-							await compressAudio(i18n, exec, job, {
-								...globalOptions,
-							});
-						} catch (e) {
-							throw new Error(
-								`Error while compressing adjusted audio for video`,
-								{ cause: e },
-							);
-						}
-						await packageVideo(i18n, exec, job, globalOptions, {
-							stripAudio,
-						});
-						if (fs.existsSync(job.workingPaths.compressedPath)) {
-							const finalFileStats = fs.statSync(
-								job.workingPaths.compressedPath,
-							);
-							finalFileSize = finalFileStats
-								? finalFileStats.size
-								: 0;
-							jobLoggerInfo(
-								job,
-								`Final file size: ${finalFileSize} bytes`,
-							);
-							jobLoggerInfo(
-								job,
-								`Upload size cap: ${job.options.basic.sizeCap} bytes`,
-							);
-							jobLoggerInfo(
-								job,
-								`Upload cap efficiency: ${(finalFileSize / job.options.basic.sizeCap).toFixed(5)}`,
-							);
-						}
-					}
+		let pass1FileSize = 0;
+		for (let compressionPass = 0; compressionPass <= 3; compressionPass++) {
+			if (finalFileSize > job.options.basic.sizeCap) {
+				if (compressionPass === 0) {
+					job.sizeCapAudio = job.options.basic.sizeCap - videoSize;
+				} else {
+					const sizeReduction =
+						pass1FileSize -
+						job.options.basic.sizeCap +
+						Math.pow(10, compressionPass - 1) * 8000;
+					job.sizeCapAudio = audioSize - sizeReduction;
+					jobLoggerInfo(
+						job,
+						`Audio cap reduction: ${sizeReduction} bytes`,
+					);
 				}
-			} else {
-				const ffprobeOut = await exec.execWithArgs("ffprobe", [
-					"-v",
-					"error",
-					"-show_format",
-					"-show_streams",
-					"-print_format",
-					"json",
-					job.workingPaths.compressedPath.replaceAll("\\", "/"),
-				]);
-				job.probeDataFinalRaw = ffprobeOut.stdout;
-				job.probeDataFinal = JSON.parse(ffprobeOut.stdout);
-				throw new Error("File bigger than allowed");
+				try {
+					await compressAudio(i18n, exec, job, {
+						...globalOptions,
+					});
+				} catch (e) {
+					throw new Error(`Error while compressing audio for video`, {
+						cause: e,
+					});
+				}
+				await packageVideo(i18n, exec, job, globalOptions, {
+					stripAudio,
+				});
+				if (fs.existsSync(job.workingPaths.compressedPath)) {
+					const finalFileStats = fs.statSync(
+						job.workingPaths.compressedPath,
+					);
+					finalFileSize = finalFileStats ? finalFileStats.size : 0;
+					if (compressionPass === 0) {
+						pass1FileSize = finalFileSize;
+					}
+					jobLoggerInfo(
+						job,
+						`Final file size: ${finalFileSize} bytes`,
+					);
+					jobLoggerInfo(
+						job,
+						`Upload size cap: ${job.options.basic.sizeCap} bytes`,
+					);
+					jobLoggerInfo(
+						job,
+						`Upload cap efficiency: ${(finalFileSize / job.options.basic.sizeCap).toFixed(5)}`,
+					);
+				}
 			}
 		}
-		return job.workingPaths.compressedPath;
 	} else {
-		throw new Error("Cannot find merged output");
+		await packageVideo(i18n, exec, job, globalOptions, {
+			stripAudio,
+		});
+		if (fs.existsSync(job.workingPaths.compressedPath)) {
+			const finalFileStats = fs.statSync(job.workingPaths.compressedPath);
+			finalFileSize = finalFileStats ? finalFileStats.size : 0;
+			jobLoggerInfo(job, `Final file size: ${finalFileSize} bytes`);
+			jobLoggerInfo(
+				job,
+				`Upload size cap: ${job.options.basic.sizeCap} bytes`,
+			);
+			jobLoggerInfo(
+				job,
+				`Upload cap efficiency: ${(finalFileSize / job.options.basic.sizeCap).toFixed(5)}`,
+			);
+		}
 	}
+	if (finalFileSize > job.options.basic.sizeCap) {
+		const ffprobeOut = await exec.execWithArgs("ffprobe", [
+			"-v",
+			"error",
+			"-show_format",
+			"-show_streams",
+			"-print_format",
+			"json",
+			job.workingPaths.compressedPath.replaceAll("\\", "/"),
+		]);
+		job.probeDataFinalRaw = ffprobeOut.stdout;
+		job.probeDataFinal = JSON.parse(ffprobeOut.stdout);
+		throw new Error("File bigger than allowed");
+	}
+	return job.workingPaths.compressedPath;
 }
 
 async function packageVideo(
